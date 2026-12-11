@@ -18,7 +18,10 @@ from tau2.data_model.tasks import (
 from tau2.environment.environment import Environment
 from tau2.environment.tool import Tool
 from tau2.environment.toolkit import ToolKitBase, ToolType, is_tool
-from tau2.evaluator.evaluator_env import EnvironmentEvaluator
+from tau2.evaluator.evaluator_env import (
+    EnvironmentEvaluator,
+    FullDuplexEnvironmentEvaluator,
+)
 
 
 def test_rejected_tool_result_requires_error():
@@ -710,3 +713,39 @@ def test_environment_set_state_strict_flag(
             arguments={"user_id": "user_1", "expected_number": 2},
         )
     )
+
+
+def test_run_env_assertion_that_raises_is_not_met_when_not_raising(
+    get_environment: Callable[[], Environment], task_with_env_assertions: Task
+):
+    """With raise_assertion_error=False, an assertion function that raises
+    (here: the task it checks was never created) counts as not met."""
+    environment = get_environment()
+    (assertion,) = task_with_env_assertions.evaluation_criteria.env_assertions
+    assert (
+        environment.run_env_assertion(assertion, raise_assertion_error=False) is False
+    )
+    with pytest.raises(ValueError, match="Task task_2 not found"):
+        environment.run_env_assertion(assertion, raise_assertion_error=True)
+
+
+@pytest.mark.parametrize("full_duplex", [False, True])
+def test_environment_evaluator_scores_zero_when_env_assertion_raises(
+    get_environment: Callable[[], Environment],
+    task_with_env_assertions: Task,
+    full_duplex: bool,
+):
+    """An agent that never creates the task makes assert_task_status raise.
+    Grading must score 0 instead of raising (which the runner retries and then
+    records as an infrastructure error, excluded from metrics)."""
+    evaluator = FullDuplexEnvironmentEvaluator if full_duplex else EnvironmentEvaluator
+    reward_info = evaluator.calculate_reward(
+        environment_constructor=get_environment,
+        task=task_with_env_assertions,
+        full_trajectory=[],
+    )
+
+    assert reward_info.reward == 0.0
+    (check,) = reward_info.env_assertions
+    assert check.met is False
+    assert check.reward == 0.0

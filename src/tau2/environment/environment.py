@@ -217,10 +217,22 @@ class Environment:
     ) -> bool:
         """
         Runs any assertion function on agent tools or user tools.
+
+        With raise_assertion_error=False, an assertion function that raises
+        (e.g. because the object it checks was never created) counts as not met.
         """
         if not isinstance(assertion, EnvAssertion):
             raise ValueError(f"Assertion must be an EnvAssertion. Got {assertion}")
-        res = self.run_env_function_call(assertion)
+        try:
+            res = self.run_env_function_call(assertion)
+        except Exception as e:
+            if raise_assertion_error:
+                raise
+            logger.warning(
+                f"Env assertion {assertion.func_name}({assertion.arguments}) "
+                f"raised {type(e).__name__}: {e}. Counting it as not met."
+            )
+            return False
         if not isinstance(res, bool):
             raise ValueError(
                 f"Function {assertion.func_name} returned {type(res)} instead of bool"
